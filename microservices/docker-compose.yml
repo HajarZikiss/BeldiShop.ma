@@ -1,0 +1,92 @@
+version: '3.8'
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: beldi-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: admin
+      RABBITMQ_DEFAULT_PASS: admin123
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - beldi-network
+
+  mongodb:
+    image: mongo:7-jammy
+    container_name: beldi-mongodb
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: root123
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - beldi-network
+
+  auth-service:
+    build: ./auth-service
+    container_name: beldi-auth
+    ports:
+      - "4001:4001"
+    environment:
+      PORT: 4001
+      MONGO_URI: mongodb://root:root123@mongodb:27017/beldi_auth?authSource=admin
+      JWT_SECRET: beldi_jwt_secret_key_2026
+      RABBITMQ_URL: amqp://admin:admin123@rabbitmq:5672
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      mongodb:
+        condition: service_started
+    restart: on-failure
+    networks:
+      - beldi-network
+
+  notification-service:
+    build: ./notification-service
+    container_name: beldi-notification
+    ports:
+      - "4002:4002"
+    environment:
+      PORT: 4002
+      RABBITMQ_URL: amqp://admin:admin123@rabbitmq:5672
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: on-failure
+    networks:
+      - beldi-network
+
+  api-gateway:
+    build: ./api-gateway
+    container_name: beldi-gateway
+    ports:
+      - "3001:3001"
+    environment:
+      PORT: 3001
+      AUTH_SERVICE_URL: http://auth-service:4001
+      NOTIFICATION_SERVICE_URL: http://notification-service:4002
+    depends_on:
+      - auth-service
+      - notification-service
+    restart: on-failure
+    networks:
+      - beldi-network
+
+volumes:
+  rabbitmq_data:
+  mongo_data:
+
+networks:
+  beldi-network:
+    driver: bridge
